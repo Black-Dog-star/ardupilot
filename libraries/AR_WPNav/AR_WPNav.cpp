@@ -125,7 +125,7 @@ void AR_WPNav::init(float speed_max)
     _fast_waypoint = false;
 
     // ensure pivot turns are deactivated
-    _pivot.deactivate();
+    _pivot.deactivate();    // 枢轴转弯禁用，用于在狭窄空间快速转弯，在不能进行平稳转弯的空间内，提高车辆机动性
     _pivot_at_next_wp = false;
 
     // initialise origin and destination to stopping point
@@ -156,6 +156,7 @@ void AR_WPNav::update(float dt)
     }
     _last_update_ms = AP_HAL::millis();
 
+    // 计算目标航点的距离和方位角
     update_distance_and_bearing_to_destination();
 
     // handle change in max speed

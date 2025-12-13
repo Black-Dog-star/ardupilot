@@ -437,6 +437,8 @@ public:
     // FS GCS timeout trigger time
     AP_Float fs_gcs_timeout;
 
+    AP_Float star_radius_m;
+
     class ModeCircle mode_circle;
 };
 

@@ -92,6 +92,7 @@ public:
     friend class ModeSmartRTL;
     friend class ModeFollow;
     friend class ModeSimple;
+    friend class ModeDrawStar;
 #if MODE_DOCK_ENABLED == ENABLED
     friend class ModeDock;
 #endif
@@ -237,6 +238,7 @@ private:
     ModeSmartRTL mode_smartrtl;
     ModeFollow mode_follow;
     ModeSimple mode_simple;
+    ModeDrawStar mode_drawstar;
 #if MODE_DOCK_ENABLED == ENABLED
     ModeDock mode_dock;
 #endif

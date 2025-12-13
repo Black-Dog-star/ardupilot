@@ -1,0 +1,374 @@
+#include "Rover.h"
+
+bool ModeDrawStar::_enter()
+{
+    // initialise submode to stop or loiter
+    if (rover.is_boat()) {
+        if (!start_loiter()) {
+            start_stop();
+        }
+    } else {
+        start_stop();
+    }
+
+    // initialise waypoint navigation library
+    g2.wp_nav.init();   // 初始化后，已将origin/destination点设置为当前停止点
+    
+    path_num = 0;
+
+    generate_path();
+
+
+    send_notification = false;
+
+    return true;
+}
+
+void ModeDrawStar::generate_path()
+{
+    float radius_m = g2.star_radius_m;
+    // get current location
+
+    Location center;
+    if(!g2.wp_nav.get_stopping_location(center)){
+        gcs().send_text(MAV_SEVERITY_WARNING, "DrawStar: cannot get stopping location");
+        return;
+    }
+    path[0] = center;
+
+    const float angles_deg[5] = {0, 144, 288, 72, 216};
+    
+    for (int i = 0; i < 5; i++){
+        float rad =radians(angles_deg[i]);
+        float east = radius_m * cosf(rad);
+        float north = radius_m * sinf(rad);
+
+        path[i+1] = center;
+        path[i+1].offset(north, east);
+    }
+    path[6] = path[1];
+
+
+}
+
+void ModeDrawStar::update()
+{
+        
+        // check if we've reached the destination
+        if (!g2.wp_nav.reached_destination()) {
+            // update navigation controller
+            navigate_to_waypoint();
+        } else {
+            
+            // send notification
+            if (send_notification) {
+                send_notification = false;
+                rover.gcs().send_mission_item_reached_message(0);
+                
+            }
+
+            path_num ++;
+            if(path_num>6){
+                stop_vehicle();
+            }else{
+                if(!g2.wp_nav.set_desired_location_expect_fast_update(path[path_num])){
+                    rover.gcs().send_text(MAV_SEVERITY_ERROR, "Failed to set fast-update destination");
+                    return;
+                }
+            }
+            
+            _distance_to_destination = rover.current_loc.get_distance(g2.wp_nav.get_destination());
+    
+            }
+            
+    
+}
+
+// return heading (in degrees) and cross track error (in meters) for reporting to ground station (NAV_CONTROLLER_OUTPUT message)
+float ModeDrawStar::wp_bearing() const
+{
+    switch (_guided_mode) {
+    case Guided_WP:
+        return g2.wp_nav.wp_bearing_cd() * 0.01f;
+    case Guided_HeadingAndSpeed:
+    case Guided_TurnRateAndSpeed:
+        return 0.0f;
+    case Guided_Loiter:
+        return rover.mode_loiter.wp_bearing();
+    case Guided_SteeringAndThrottle:
+    case Guided_Stop:
+        return 0.0f;
+    }
+
+    // we should never reach here but just in case, return 0
+    return 0.0f;
+}
+
+float ModeDrawStar::nav_bearing() const
+{
+    switch (_guided_mode) {
+    case Guided_WP:
+        return g2.wp_nav.nav_bearing_cd() * 0.01f;
+    case Guided_HeadingAndSpeed:
+    case Guided_TurnRateAndSpeed:
+        return 0.0f;
+    case Guided_Loiter:
+        return rover.mode_loiter.nav_bearing();
+    case Guided_SteeringAndThrottle:
+    case Guided_Stop:
+        return 0.0f;
+    }
+
+    // we should never reach here but just in case, return 0
+    return 0.0f;
+}
+
+float ModeDrawStar::crosstrack_error() const
+{
+    switch (_guided_mode) {
+    case Guided_WP:
+        return g2.wp_nav.crosstrack_error();
+    case Guided_HeadingAndSpeed:
+    case Guided_TurnRateAndSpeed:
+        return 0.0f;
+    case Guided_Loiter:
+        return rover.mode_loiter.crosstrack_error();
+    case Guided_SteeringAndThrottle:
+    case Guided_Stop:
+        return 0.0f;
+    }
+
+    // we should never reach here but just in case, return 0
+    return 0.0f;
+}
+
+float ModeDrawStar::get_desired_lat_accel() const
+{
+    switch (_guided_mode) {
+    case Guided_WP:
+        return g2.wp_nav.get_lat_accel();
+    case Guided_HeadingAndSpeed:
+    case Guided_TurnRateAndSpeed:
+        return 0.0f;
+    case Guided_Loiter:
+        return rover.mode_loiter.get_desired_lat_accel();
+    case Guided_SteeringAndThrottle:
+    case Guided_Stop:
+        return 0.0f;
+    }
+
+    // we should never reach here but just in case, return 0
+    return 0.0f;
+}
+
+// return distance (in meters) to destination
+float ModeDrawStar::get_distance_to_destination() const
+{
+    switch (_guided_mode) {
+    case Guided_WP:
+        return _distance_to_destination;
+    case Guided_HeadingAndSpeed:
+    case Guided_TurnRateAndSpeed:
+        return 0.0f;
+    case Guided_Loiter:
+        return rover.mode_loiter.get_distance_to_destination();
+    case Guided_SteeringAndThrottle:
+    case Guided_Stop:
+        return 0.0f;
+    }
+
+    // we should never reach here but just in case, return 0
+    return 0.0f;
+}
+
+// return true if vehicle has reached or even passed destination
+bool ModeDrawStar::reached_destination() const
+{
+    return g2.wp_nav.reached_destination();
+    // we should never reach here but just in case, return true is the safer option
+    // return true;
+}
+
+// set desired speed in m/s
+bool ModeDrawStar::set_desired_speed(float speed)
+{
+    switch (_guided_mode) {
+    case Guided_WP:
+        return g2.wp_nav.set_speed_max(speed);
+    case Guided_HeadingAndSpeed:
+    case Guided_TurnRateAndSpeed:
+        // speed is set from mavlink message
+        return false;
+    case Guided_Loiter:
+        return rover.mode_loiter.set_desired_speed(speed);
+    case Guided_SteeringAndThrottle:
+    case Guided_Stop:
+        // no speed control
+        return false;
+    }
+    return false;
+}
+
+// get desired location
+bool ModeDrawStar::get_desired_location(Location& destination) const
+{
+    switch (_guided_mode) {
+    case Guided_WP:
+        if (g2.wp_nav.is_destination_valid()) {
+            destination = g2.wp_nav.get_oa_destination();
+            return true;
+        }
+        return false;
+    case Guided_HeadingAndSpeed:
+    case Guided_TurnRateAndSpeed:
+        // not supported in these submodes
+        return false;
+    case Guided_Loiter:
+        // get destination from loiter
+        return rover.mode_loiter.get_desired_location(destination);
+    case Guided_SteeringAndThrottle:
+    case Guided_Stop:
+        // no desired location in this submode
+        break;
+    }
+
+    // should never get here but just in case
+    return false;
+}
+
+// set desired location
+bool ModeDrawStar::set_desired_location(const Location &destination, Location next_destination)
+{
+    if (use_scurves_for_navigation()) {
+        // use scurves for navigation
+        if (!g2.wp_nav.set_desired_location(destination, next_destination)) {
+            return false;
+        }
+    } else {
+        // use position controller input shaping for navigation
+        // this does not support object avoidance but does allow faster updates of the target
+        if (!g2.wp_nav.set_desired_location_expect_fast_update(destination)) {
+            return false;
+        }
+    }
+
+    // handle guided specific initialisation and logging
+    _guided_mode = ModeDrawStar::Guided_WP;
+    send_notification = true;
+    rover.Log_Write_GuidedTarget(_guided_mode, Vector3f(destination.lat, destination.lng, 0), Vector3f(g2.wp_nav.get_speed_max(), 0.0f, 0.0f));
+    return true;
+}
+
+// set desired attitude
+void ModeDrawStar::set_desired_heading_and_speed(float yaw_angle_cd, float target_speed)
+{
+    // initialisation and logging
+    _guided_mode = ModeDrawStar::Guided_HeadingAndSpeed;
+    _des_att_time_ms = AP_HAL::millis();
+
+    // record targets
+    _desired_yaw_cd = yaw_angle_cd;
+    _desired_speed = target_speed;
+    have_attitude_target = true;
+
+    // log new target
+    rover.Log_Write_GuidedTarget(_guided_mode, Vector3f(_desired_yaw_cd, 0.0f, 0.0f), Vector3f(_desired_speed, 0.0f, 0.0f));
+}
+
+void ModeDrawStar::set_desired_heading_delta_and_speed(float yaw_delta_cd, float target_speed)
+{
+    // handle initialisation
+    if (_guided_mode != ModeDrawStar::Guided_HeadingAndSpeed) {
+        _guided_mode = ModeDrawStar::Guided_HeadingAndSpeed;
+        _desired_yaw_cd = ahrs.yaw_sensor;
+    }
+    set_desired_heading_and_speed(wrap_180_cd(_desired_yaw_cd + yaw_delta_cd), target_speed);
+}
+
+// set desired velocity
+void ModeDrawStar::set_desired_turn_rate_and_speed(float turn_rate_cds, float target_speed)
+{
+    // handle initialisation
+    _guided_mode = ModeDrawStar::Guided_TurnRateAndSpeed;
+    _des_att_time_ms = AP_HAL::millis();
+
+    // record targets
+    _desired_yaw_rate_cds = turn_rate_cds;
+    _desired_speed = target_speed;
+    have_attitude_target = true;
+
+    // log new target
+    rover.Log_Write_GuidedTarget(_guided_mode, Vector3f(_desired_yaw_rate_cds, 0.0f, 0.0f), Vector3f(_desired_speed, 0.0f, 0.0f));
+}
+
+// set steering and throttle (both in the range -1 to +1)
+void ModeDrawStar::set_steering_and_throttle(float steering, float throttle)
+{
+    _guided_mode = ModeDrawStar::Guided_SteeringAndThrottle;
+    _strthr_time_ms = AP_HAL::millis();
+    _strthr_steering = constrain_float(steering, -1.0f, 1.0f);
+    _strthr_throttle = constrain_float(throttle, -1.0f, 1.0f);
+    _have_strthr = true;
+}
+
+bool ModeDrawStar::start_loiter()
+{
+    if (rover.mode_loiter.enter()) {
+        _guided_mode = Guided_Loiter;
+        return true;
+    }
+    return false;
+}
+
+
+// start stopping vehicle as quickly as possible
+void ModeDrawStar::start_stop()
+{
+    _guided_mode = Guided_Stop;
+}
+
+// set guided timeout and movement limits
+void ModeDrawStar::limit_set(uint32_t timeout_ms, float horiz_max)
+{
+    limit.timeout_ms = timeout_ms;
+    limit.horiz_max = horiz_max;
+}
+
+// clear/turn off guided limits
+void ModeDrawStar::limit_clear()
+{
+    limit.timeout_ms = 0;
+    limit.horiz_max = 0.0f;
+}
+
+// initialise guided start time and location as reference for limit checking
+//  only called from AUTO mode's start_guided method
+void ModeDrawStar::limit_init_time_and_location()
+{
+    limit.start_time_ms = AP_HAL::millis();
+    limit.start_loc = rover.current_loc;
+}
+
+// returns true if guided mode has breached a limit
+bool ModeDrawStar::limit_breached() const
+{
+    // check if we have passed the timeout
+    if ((limit.timeout_ms > 0) && (millis() - limit.start_time_ms >= limit.timeout_ms)) {
+        return true;
+    }
+
+    // check if we have gone beyond horizontal limit
+    if (is_positive(limit.horiz_max)) {
+        return (rover.current_loc.get_distance(limit.start_loc) > limit.horiz_max);
+    }
+
+    // if we got this far we must be within limits
+    return false;
+}
+
+// returns true if GUID_OPTIONS bit set to use scurve navigation instead of position controller input shaping
+// scurves provide path planning and object avoidance but cannot handle fast updates to the destination (for fast updates use position controller input shaping)
+bool ModeDrawStar::use_scurves_for_navigation() const
+{
+    return ((rover.g2.guided_options.get() & uint32_t(Options::SCurvesUsedForNavigation)) != 0);
+}
